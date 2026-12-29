@@ -95,7 +95,6 @@ function setupNewRound(room) {
   for (let i = 0; i < room.players.length - 1; i++) room.deck.push(makeCard('EXPLODING_KITTEN'));
   room.deck.sort(() => Math.random() - 0.5);
 
-  // Primer jugador al azar
   room.currentPlayerIndex = Math.floor(Math.random() * room.players.length);
   room.turnsLeft = 1;
   room.logs = [`🎮 ¡Nueva ronda! Empieza ${room.players[room.currentPlayerIndex].name}.`];
@@ -120,13 +119,22 @@ app.get('/', (req, res) => {
     #toast-box { position: fixed; top: 52px; left: 50%; transform: translateX(-50%); z-index: 999; width: 92%; max-width: 360px; pointer-events: none; display: flex; flex-direction: column; gap: 6px; }
     .toast { background: rgba(15,4,8,0.95); border: 2px solid var(--gold); color: #fff; padding: 8px 12px; border-radius: 10px; font-size: 0.82rem; font-weight: 800; text-align: center; box-shadow: 0 8px 24px rgba(0,0,0,0.8); }
 
-    header { background: #120308; padding: 8px 14px; border-bottom: 2px solid #591630; display: flex; justify-content: space-between; align-items: center; }
-    .room-badge { background: var(--accent); padding: 3px 10px; border-radius: 6px; font-weight: 900; font-size: 0.78rem; }
+    header { background: #120308; padding: 8px 12px; border-bottom: 2px solid #591630; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .header-right { display: flex; align-items: center; gap: 8px; }
+    .room-badge { background: var(--accent); padding: 4px 10px; border-radius: 6px; font-weight: 900; font-size: 0.76rem; }
+    .chat-toggle-btn {
+      width: auto; margin: 0; padding: 5px 10px; background: #3b1024; border: 1.5px solid var(--gold);
+      border-radius: 8px; font-size: 0.8rem; display: flex; align-items: center; gap: 5px; position: relative;
+    }
+    .chat-badge {
+      background: #ff1744; color: #fff; font-size: 0.68rem; font-weight: 900;
+      padding: 1px 6px; border-radius: 12px; display: none;
+    }
 
     /* Lobby */
     #lobby { flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; padding: 20px; text-align: center; }
     .form-box { background: rgba(20,4,10,0.92); padding: 20px; border-radius: 16px; width: 100%; max-width: 340px; border: 2px solid #591630; box-shadow: 0 12px 32px rgba(0,0,0,0.7); }
-    input[type="text"] { width: 100%; padding: 12px; margin: 8px 0; border: 2px solid #5c1630; background: #0e0206; color: #fff; border-radius: 10px; font-size: 1rem; font-weight: 800; text-align: center; }
+    input[type="text"] { width: 100%; padding: 12px; margin: 8px 0; border: 2px solid #5c1630; background: #0e0206; color: #fff; border-radius: 10px; font-size: 1rem; font-weight: 800; text-align: center; user-select: text; }
     button { width: 100%; padding: 11px; background: var(--accent); color: #fff; border: none; border-radius: 10px; font-weight: 900; font-size: 0.92rem; cursor: pointer; margin-top: 6px; }
     button:active { filter: brightness(0.85); }
     button:disabled { opacity: 0.35; cursor: not-allowed; }
@@ -157,14 +165,14 @@ app.get('/', (req, res) => {
 
     /* Log */
     .game-log {
-      width: 96%; max-width: 360px; max-height: 68px; overflow-y: auto;
+      width: 96%; max-width: 360px; max-height: 64px; overflow-y: auto;
       background: rgba(10, 2, 6, 0.78); border: 1px solid #4a1228; border-radius: 10px;
       padding: 6px 10px; font-size: 0.73rem; line-height: 1.35; color: #e0c8d2;
     }
     .log-entry { border-bottom: 1px solid rgba(255,255,255,0.06); padding: 2px 0; }
     .log-entry:first-child { color: #fff; font-weight: 800; }
 
-    /* Cartas con imagen real y lupa de zoom */
+    /* Cartas con imagen real y lupa */
     .img-card {
       width: 102px; height: 144px; flex: 0 0 102px; border-radius: 11px; overflow: hidden;
       position: relative; cursor: pointer; border: 3px solid #111; background: #1a1a1a;
@@ -186,14 +194,22 @@ app.get('/', (req, res) => {
     .progress-inner { height: 100%; width: 100%; background: #ff5252; transition: width 0.1s linear; }
     .btn-nope { background: #d50000; width: 85%; max-width: 280px; padding: 10px; font-size: 0.95rem; border: 2px solid #fff; display: none; }
 
-    /* Mano */
-    .hand-container { background: rgba(18,4,10,0.94); border-top: 2px solid #591630; padding: 6px 10px 12px; }
+    /* Mano y botones bien diferenciados */
+    .hand-container { background: rgba(18,4,10,0.96); border-top: 2px solid #591630; padding: 6px 10px 12px; }
     .hand-header { display: flex; justify-content: space-between; font-size: 0.8rem; font-weight: 800; margin-bottom: 2px; }
     .hand-cards { display: flex; gap: 9px; overflow-x: auto; padding: 18px 6px 6px; scrollbar-width: none; }
     .hand-cards::-webkit-scrollbar { display: none; }
-    .action-row { display: flex; gap: 10px; margin-top: 4px; }
-    .btn-play { background: #00c853; color: #052912; }
-    .btn-pass { background: #ffab00; color: #2b1a00; }
+    .action-row { display: flex; gap: 14px; margin-top: 6px; }
+    .btn-play {
+      flex: 1.15; background: linear-gradient(135deg, #00e676, #00c853); color: #042410;
+      border: 2px solid #b9f6ca; border-radius: 12px; padding: 12px 8px; font-size: 0.92rem;
+      box-shadow: 0 4px 12px rgba(0, 230, 118, 0.3);
+    }
+    .btn-pass {
+      flex: 1; background: linear-gradient(135deg, #2979ff, #1565c0); color: #ffffff;
+      border: 2px solid #82b1ff; border-radius: 12px; padding: 12px 8px; font-size: 0.88rem;
+      box-shadow: 0 4px 12px rgba(41, 121, 255, 0.3);
+    }
 
     /* Modales */
     .modal { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.88); z-index: 100; align-items: center; justify-content: center; padding: 18px; }
@@ -201,6 +217,20 @@ app.get('/', (req, res) => {
     .future-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; background: #14040b; padding: 6px 10px; margin: 6px 0; border-radius: 10px; border: 1px solid #4a1228; }
     .future-row img { width: 44px; height: 62px; object-fit: cover; border-radius: 6px; }
     .order-btns button { width: auto; padding: 6px 10px; margin: 0 2px; background: #3b1024; font-size: 0.85rem; }
+
+    /* Chat Modal */
+    .chat-box { display: flex; flex-direction: column; height: 68dvh; text-align: left; }
+    .chat-header { display: flex; justify-content: space-between; align-items: center; padding-bottom: 8px; border-bottom: 1px solid #4a1228; }
+    .chat-messages { flex: 1; overflow-y: auto; padding: 10px 4px; display: flex; flex-direction: column; gap: 6px; }
+    .chat-msg { background: #15040b; padding: 7px 10px; border-radius: 10px; font-size: 0.84rem; word-break: break-word; border: 1px solid #3d1226; }
+    .chat-msg.mine { background: #361026; border-color: var(--gold); align-self: flex-end; max-width: 85%; }
+    .chat-msg.other { align-self: flex-start; max-width: 85%; }
+    .chat-sender { font-size: 0.7rem; font-weight: 900; color: var(--gold); margin-bottom: 2px; }
+    .quick-emojis { display: flex; gap: 6px; padding: 6px 0; }
+    .quick-emojis button { margin: 0; padding: 6px; background: #361026; font-size: 1rem; border-radius: 8px; }
+    .chat-input-row { display: flex; gap: 8px; margin-top: 4px; }
+    .chat-input-row input { flex: 1; margin: 0; padding: 10px; text-align: left; font-size: 0.9rem; }
+    .chat-input-row button { width: auto; margin: 0; padding: 0 16px; background: #00c853; color: #052912; }
   </style>
 </head>
 <body>
@@ -227,8 +257,11 @@ app.get('/', (req, res) => {
 
   <div id="game-screen">
     <header>
-      <span style="font-weight:900; color:var(--gold);">💣 Exploding Kittens</span>
-      <span class="room-badge" id="game-room-title">SALA</span>
+      <span style="font-weight:900; color:var(--gold); font-size:0.95rem;">💣 Exploding Kittens</span>
+      <div class="header-right">
+        <button class="chat-toggle-btn" id="btn-open-chat">💬 Chat <span class="chat-badge" id="chat-badge">0</span></button>
+        <span class="room-badge" id="game-room-title">SALA</span>
+      </div>
     </header>
     <div class="opponents" id="opponents-bar"></div>
 
@@ -263,29 +296,52 @@ app.get('/', (req, res) => {
       </div>
       <div class="hand-cards" id="my-cards"></div>
       <div class="action-row">
-        <button class="btn-play" id="btn-play-card">JUGAR CARTA(S)</button>
-        <button class="btn-pass" id="btn-pass-turn">ROBAR Y PASAR</button>
+        <button class="btn-play" id="btn-play-card" disabled>🃏 JUGAR CARTA</button>
+        <button class="btn-pass" id="btn-pass-turn" disabled>📥 ROBAR DEL MAZO</button>
       </div>
     </div>
   </div>
 
+  <!-- MODAL DE ACCIONES -->
   <div class="modal" id="modal-action">
     <div class="modal-content" id="modal-action-content"></div>
+  </div>
+
+  <!-- MODAL DE CHAT -->
+  <div class="modal" id="modal-chat">
+    <div class="modal-content chat-box">
+      <div class="chat-header">
+        <h3 style="color:var(--gold);">💬 Chat de la Sala</h3>
+        <button onclick="closeChat()" style="width:auto; margin:0; padding:4px 10px; background:#4a1228;">✕</button>
+      </div>
+      <div class="chat-messages" id="chat-messages"></div>
+      <div class="quick-emojis">
+        <button onclick="sendQuick('😈')">😈</button>
+        <button onclick="sendQuick('😂')">😂</button>
+        <button onclick="sendQuick('😱')">😱</button>
+        <button onclick="sendQuick('🙏')">🙏</button>
+        <button onclick="sendQuick('💣')">💣</button>
+      </div>
+      <div class="chat-input-row">
+        <input type="text" id="chat-input" placeholder="Escribí un mensaje..." maxlength="120">
+        <button id="btn-send-chat">➤</button>
+      </div>
+    </div>
   </div>
 
   <script>
     const socket = io();
     let myName = '', roomCode = '', selectedCards = [], myHand = [], isMyTurn = false, wasMyTurn = false, pendingNope = false, amIHost = false;
+    let chatOpen = false, unreadCount = 0;
 
-    // Sonidos sintetizados con Web Audio API (sin archivos mp3)
+    // Sonidos sintetizados
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     let audioCtx = null;
     function playSound(kind) {
       try {
         if (!audioCtx) audioCtx = new AudioCtx();
         if (audioCtx.state === 'suspended') audioCtx.resume();
-        const osc = audioCtx.createOscillator();
-        const gain = audioCtx.createGain();
+        const osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
         osc.connect(gain); gain.connect(audioCtx.destination);
         const now = audioCtx.currentTime;
         if (kind === 'turn') {
@@ -336,11 +392,61 @@ app.get('/', (req, res) => {
       setTimeout(() => el.remove(), 3500);
     }
 
-    // Reconexión automática si el celular suspendió la pestaña
-    socket.on('connect', () => {
-      if (myName && roomCode) {
-        socket.emit('joinRoom', { name: myName, roomCode });
+    // Chat UI
+    document.getElementById('btn-open-chat').onclick = () => {
+      chatOpen = true; unreadCount = 0; updateChatBadge();
+      document.getElementById('modal-chat').style.display = 'flex';
+      const list = document.getElementById('chat-messages');
+      list.scrollTop = list.scrollHeight;
+    };
+    window.closeChat = () => { chatOpen = false; document.getElementById('modal-chat').style.display = 'none'; };
+
+    function updateChatBadge() {
+      const b = document.getElementById('chat-badge');
+      b.innerText = unreadCount;
+      b.style.display = unreadCount > 0 ? 'inline-block' : 'none';
+    }
+
+    function sendChatText(text) {
+      const clean = text.trim();
+      if (!clean || !roomCode) return;
+      socket.emit('chatMessage', { roomCode, text: clean });
+    }
+    window.sendQuick = (emoji) => sendChatText(emoji);
+
+    document.getElementById('btn-send-chat').onclick = () => {
+      const inp = document.getElementById('chat-input');
+      sendChatText(inp.value); inp.value = '';
+    };
+    document.getElementById('chat-input').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { sendChatText(e.target.value); e.target.value = ''; }
+    });
+
+    function appendChatMsg(m) {
+      const list = document.getElementById('chat-messages');
+      const div = document.createElement('div');
+      const isMine = m.sender === myName;
+      div.className = 'chat-msg ' + (isMine ? 'mine' : 'other');
+      div.innerHTML = \`<div class="chat-sender">\${isMine ? 'Vos' : m.sender}</div><div>\${m.text}</div>\`;
+      list.appendChild(div);
+      list.scrollTop = list.scrollHeight;
+    }
+
+    socket.on('chatHistory', (messages) => {
+      document.getElementById('chat-messages').innerHTML = '';
+      messages.forEach(appendChatMsg);
+    });
+
+    socket.on('newChatMessage', (m) => {
+      appendChatMsg(m);
+      if (!chatOpen && m.sender !== myName) {
+        unreadCount++; updateChatBadge();
+        showToast(\`💬 \${m.sender}: \${m.text}\`);
       }
+    });
+
+    socket.on('connect', () => {
+      if (myName && roomCode) socket.emit('joinRoom', { name: myName, roomCode });
     });
 
     document.getElementById('btn-join').onclick = () => {
@@ -371,6 +477,14 @@ app.get('/', (req, res) => {
       document.getElementById('game-screen').style.display = 'flex';
       document.getElementById('game-room-title').innerText = 'SALA: ' + roomCode;
     });
+
+    function updateActionButtons() {
+      const playBtn = document.getElementById('btn-play-card');
+      const passBtn = document.getElementById('btn-pass-turn');
+      passBtn.disabled = !isMyTurn || pendingNope;
+      playBtn.disabled = !isMyTurn || pendingNope || selectedCards.length === 0;
+      playBtn.innerText = selectedCards.length > 0 ? \`🃏 JUGAR (\${selectedCards.length})\` : '🃏 JUGAR CARTA';
+    }
 
     socket.on('gameState', (state) => {
       const me = state.players.find(p => p.id === socket.id);
@@ -417,10 +531,9 @@ app.get('/', (req, res) => {
         ? '💀 Explotaste. Mirando la partida...'
         : (isMyTurn ? \`Jugá cartas o robá (\${state.turnsLeft} turno/s)\` : \`Esperando a \${active.name}...\`);
 
-      document.getElementById('btn-pass-turn').disabled = !isMyTurn || pendingNope;
-      document.getElementById('btn-play-card').disabled = !isMyTurn || pendingNope;
       document.getElementById('quick-nope-btn').style.display = (pendingNope && myHand.some(c => c.type === 'NOPE') && !me.isDead) ? 'block' : 'none';
       renderHand();
+      updateActionButtons();
     });
 
     function renderHand() {
@@ -434,12 +547,13 @@ app.get('/', (req, res) => {
       const i = selectedCards.indexOf(id);
       if (i > -1) selectedCards.splice(i, 1); else selectedCards.push(id);
       renderHand();
+      updateActionButtons();
     };
 
     document.getElementById('btn-play-card').onclick = () => {
-      if (!selectedCards.length) return showToast('Tocá 1 o más cartas primero');
+      if (!selectedCards.length) return;
       socket.emit('playCard', { roomCode, cardIds: selectedCards });
-      selectedCards = []; renderHand();
+      selectedCards = []; renderHand(); updateActionButtons();
     };
 
     document.getElementById('btn-pass-turn').onclick = () => socket.emit('drawCard', { roomCode });
@@ -467,7 +581,6 @@ app.get('/', (req, res) => {
     function openModal(html) { document.getElementById('modal-action-content').innerHTML = html; document.getElementById('modal-action').style.display = 'flex'; }
     window.closeModal = () => { document.getElementById('modal-action').style.display = 'none'; };
 
-    // Desactivación con slider de posición exacta
     socket.on('explodingKittenAlert', ({ hasDefuse, deckSize }) => {
       playSound('boom'); vibrate([150, 80, 200]);
       const img = \`<img src="/cards/EXPLODING_KITTEN" style="width:120px; border-radius:10px; margin-bottom:8px;" onerror="this.style.display='none'">\`;
@@ -543,7 +656,6 @@ app.get('/', (req, res) => {
       window.pickD = (idx) => { closeModal(); socket.emit('combo5Action', { roomCode, discardIndex: idx }); };
     });
 
-    // Revancha en la misma sala
     socket.on('gameOver', ({ winnerName }) => {
       playSound('turn'); vibrate([100, 50, 100, 50, 200]);
       openModal(\`
@@ -569,12 +681,11 @@ io.on('connection', (socket) => {
 
     socket.join(code);
     if (!rooms[code]) {
-      rooms[code] = { code, players: [], deck: [], discardPile: [], logs: [], currentPlayerIndex: 0, turnsLeft: 1, started: false, pendingNope: null, explodingPlayer: null, pendingFavor: null };
+      rooms[code] = { code, players: [], deck: [], discardPile: [], logs: [], chat: [], currentPlayerIndex: 0, turnsLeft: 1, started: false, pendingNope: null, explodingPlayer: null, pendingFavor: null };
     }
     const room = rooms[code];
     const existing = room.players.find(p => p.id === socket.id || p.name.toLowerCase() === cleanName.toLowerCase());
 
-    // Reconexión en medio de la partida
     if (room.started) {
       if (existing) {
         const oldId = existing.id;
@@ -582,6 +693,7 @@ io.on('connection', (socket) => {
         if (room.explodingPlayer === oldId) room.explodingPlayer = socket.id;
         if (room.pendingFavor && room.pendingFavor.toId === oldId) room.pendingFavor.toId = socket.id;
         socket.emit('gameStarted');
+        socket.emit('chatHistory', room.chat);
         sendGameState(room);
         socket.emit('notification', '🔄 Reconectado a la partida.');
       } else {
@@ -592,7 +704,19 @@ io.on('connection', (socket) => {
 
     if (existing) existing.id = socket.id;
     else room.players.push({ id: socket.id, name: cleanName, hand: [], isDead: false, isHost: room.players.length === 0 });
+    socket.emit('chatHistory', room.chat);
     io.to(code).emit('updateLobby', room.players);
+  });
+
+  socket.on('chatMessage', ({ roomCode, text }) => {
+    const room = rooms[roomCode];
+    const player = room?.players.find(p => p.id === socket.id);
+    const cleanText = String(text || '').trim().slice(0, 120).replace(/[<>]/g, '');
+    if (!player || !cleanText) return;
+    const msg = { sender: player.name, text: cleanText };
+    room.chat.push(msg);
+    if (room.chat.length > 40) room.chat.shift();
+    io.to(roomCode).emit('newChatMessage', msg);
   });
 
   socket.on('startGame', ({ roomCode }) => {
@@ -798,7 +922,6 @@ function executeAction(room, player, type) {
       if (!oppsWithCards.length) { io.to(player.id).emit('notification', 'Nadie tiene cartas para pedir.'); sendGameState(room); }
       else io.to(player.id).emit('askForCardTarget', { players: oppsWithCards, cardTypes: Object.values(CARD_TYPES).filter(c => c.type !== 'EXPLODING_KITTEN') }); break;
     case 'COMBO_5': {
-      // Excluir las 5 cartas que acaba de jugar del descarte seleccionable
       const selectable = room.discardPile.slice(0, Math.max(0, room.discardPile.length - 5));
       if (selectable.length) io.to(player.id).emit('chooseFromDiscard', { discardPile: selectable });
       else { io.to(player.id).emit('notification', 'No había cartas previas en el descarte.'); sendGameState(room); }
