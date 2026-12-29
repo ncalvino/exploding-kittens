@@ -1,6 +1,7 @@
 const express = require('express');
 const http = require('http');
 const path = require('path');
+const fs = require('fs');
 const { Server } = require('socket.io');
 
 const app = express();
@@ -8,7 +9,20 @@ const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: '*' } });
 const PORT = process.env.PORT || 3000;
 
-// Servir las imágenes de public/cards/
+// Buscador inteligente de cartas (ignora mayúsculas/minúsculas y acepta png/jpg/jpeg/webp)
+const cardsDir = path.join(__dirname, 'public', 'cards');
+app.get('/cards/:cardName', (req, res) => {
+  const requested = path.parse(req.params.cardName).name.toLowerCase();
+  try {
+    if (fs.existsSync(cardsDir)) {
+      const files = fs.readdirSync(cardsDir);
+      const match = files.find(f => path.parse(f).name.toLowerCase() === requested);
+      if (match) return res.sendFile(path.join(cardsDir, match));
+    }
+  } catch (e) {}
+  res.status(404).end();
+});
+
 app.use(express.static(path.join(__dirname, 'public')));
 
 const rooms = {};
@@ -57,6 +71,36 @@ function createDeck(playerCount) {
   return deck.sort(() => Math.random() - 0.5);
 }
 
+function addLog(room, text) {
+  room.logs.unshift(text);
+  if (room.logs.length > 25) room.logs.pop();
+}
+
+function setupNewRound(room) {
+  room.started = true;
+  room.discardPile = [];
+  room.pendingNope = null;
+  room.explodingPlayer = null;
+  room.pendingFavor = null;
+  room.deck = createDeck(room.players.length);
+
+  room.players.forEach(p => {
+    p.isDead = false;
+    p.hand = [makeCard('DEFUSE')];
+    for (let i = 0; i < 7; i++) if (room.deck.length) p.hand.push(room.deck.pop());
+  });
+
+  const totalDefuses = room.players.length <= 3 ? 3 : (room.players.length <= 7 ? 7 : 10);
+  for (let i = 0; i < Math.max(0, totalDefuses - room.players.length); i++) room.deck.push(makeCard('DEFUSE'));
+  for (let i = 0; i < room.players.length - 1; i++) room.deck.push(makeCard('EXPLODING_KITTEN'));
+  room.deck.sort(() => Math.random() - 0.5);
+
+  // Primer jugador al azar
+  room.currentPlayerIndex = Math.floor(Math.random() * room.players.length);
+  room.turnsLeft = 1;
+  room.logs = [`🎮 ¡Nueva ronda! Empieza ${room.players[room.currentPlayerIndex].name}.`];
+}
+
 app.get('/', (req, res) => {
   res.send(`<!DOCTYPE html>
 <html lang="es">
@@ -73,8 +117,8 @@ app.get('/', (req, res) => {
       color: #fff; font-family: system-ui, -apple-system, sans-serif; height: 100dvh; display: flex; flex-direction: column; overflow: hidden;
     }
 
-    #toast-box { position: fixed; top: 56px; left: 50%; transform: translateX(-50%); z-index: 999; width: 92%; max-width: 360px; pointer-events: none; display: flex; flex-direction: column; gap: 6px; }
-    .toast { background: rgba(15,4,8,0.95); border: 2px solid var(--gold); color: #fff; padding: 10px 14px; border-radius: 10px; font-size: 0.85rem; font-weight: 800; text-align: center; box-shadow: 0 8px 24px rgba(0,0,0,0.8); }
+    #toast-box { position: fixed; top: 52px; left: 50%; transform: translateX(-50%); z-index: 999; width: 92%; max-width: 360px; pointer-events: none; display: flex; flex-direction: column; gap: 6px; }
+    .toast { background: rgba(15,4,8,0.95); border: 2px solid var(--gold); color: #fff; padding: 8px 12px; border-radius: 10px; font-size: 0.82rem; font-weight: 800; text-align: center; box-shadow: 0 8px 24px rgba(0,0,0,0.8); }
 
     header { background: #120308; padding: 8px 14px; border-bottom: 2px solid #591630; display: flex; justify-content: space-between; align-items: center; }
     .room-badge { background: var(--accent); padding: 3px 10px; border-radius: 6px; font-weight: 900; font-size: 0.78rem; }
@@ -82,54 +126,70 @@ app.get('/', (req, res) => {
     /* Lobby */
     #lobby { flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; padding: 20px; text-align: center; }
     .form-box { background: rgba(20,4,10,0.92); padding: 20px; border-radius: 16px; width: 100%; max-width: 340px; border: 2px solid #591630; box-shadow: 0 12px 32px rgba(0,0,0,0.7); }
-    input { width: 100%; padding: 12px; margin: 8px 0; border: 2px solid #5c1630; background: #0e0206; color: #fff; border-radius: 10px; font-size: 1rem; font-weight: 800; text-align: center; }
-    button { width: 100%; padding: 12px; background: var(--accent); color: #fff; border: none; border-radius: 10px; font-weight: 900; font-size: 0.95rem; cursor: pointer; margin-top: 6px; }
+    input[type="text"] { width: 100%; padding: 12px; margin: 8px 0; border: 2px solid #5c1630; background: #0e0206; color: #fff; border-radius: 10px; font-size: 1rem; font-weight: 800; text-align: center; }
+    button { width: 100%; padding: 11px; background: var(--accent); color: #fff; border: none; border-radius: 10px; font-weight: 900; font-size: 0.92rem; cursor: pointer; margin-top: 6px; }
     button:active { filter: brightness(0.85); }
-    button:disabled { opacity: 0.4; cursor: not-allowed; }
+    button:disabled { opacity: 0.35; cursor: not-allowed; }
     .players-list { margin-top: 12px; background: #0e0206; padding: 10px; border-radius: 10px; text-align: left; }
     .player-row { padding: 6px 4px; border-bottom: 1px solid #2e0d1b; font-size: 0.9rem; display: flex; justify-content: space-between; }
 
     /* Mesa */
     #game-screen { flex: 1; display: none; flex-direction: column; height: 100%; }
-    .opponents { display: flex; gap: 8px; padding: 8px; background: rgba(15,3,8,0.8); border-bottom: 1px solid #4a1228; overflow-x: auto; }
-    .opp-card { flex: 0 0 auto; padding: 6px 12px; border-radius: 10px; background: #2b0c19; font-size: 0.78rem; text-align: center; border: 2px solid #4a1228; }
+    .opponents { display: flex; gap: 8px; padding: 6px 8px; background: rgba(15,3,8,0.8); border-bottom: 1px solid #4a1228; overflow-x: auto; }
+    .opp-card { flex: 0 0 auto; padding: 5px 10px; border-radius: 10px; background: #2b0c19; font-size: 0.76rem; text-align: center; border: 2px solid #4a1228; }
     .opp-card.active { border-color: #ffea00; background: #4a1228; box-shadow: 0 0 10px rgba(255,234,0,0.45); }
     .opp-card.dead { opacity: 0.35; text-decoration: line-through; }
 
-    .board-center { flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; padding: 8px; gap: 10px; }
-    .status-text { font-size: 0.9rem; color: var(--gold); font-weight: 800; text-align: center; }
+    .board-center { flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; padding: 6px 10px; gap: 8px; min-height: 0; }
+    .status-text { font-size: 0.86rem; color: var(--gold); font-weight: 800; text-align: center; }
 
-    .deck-area { display: flex; gap: 20px; align-items: center; }
-    .pile { width: 112px; height: 158px; border-radius: 12px; position: relative; overflow: hidden; box-shadow: 0 8px 20px rgba(0,0,0,0.65); }
+    .deck-area { display: flex; gap: 18px; align-items: center; }
+    .pile { width: 102px; height: 144px; border-radius: 11px; position: relative; overflow: hidden; box-shadow: 0 8px 20px rgba(0,0,0,0.65); }
     .pile.draw { background: #8e0000; border: 2px solid #000; box-shadow: 3px 3px 0 #111, 6px 6px 0 #333, 0 10px 22px rgba(0,0,0,0.7); }
     .pile.discard { background: rgba(0,0,0,0.3); border: 2px dashed rgba(255,255,255,0.25); display: flex; align-items: center; justify-content: center; }
-    .pile img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .pile img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+    .pile .fallback { display: none; padding: 8px; font-size: 0.78rem; font-weight: 900; text-align: center; z-index: 2; }
     .deck-badge {
-      position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%);
-      background: rgba(0,0,0,0.82); color: var(--gold); border: 1.5px solid var(--gold);
-      padding: 2px 10px; border-radius: 20px; font-size: 0.8rem; font-weight: 900; white-space: nowrap;
+      position: absolute; bottom: 6px; left: 50%; transform: translateX(-50%); z-index: 3;
+      background: rgba(0,0,0,0.84); color: var(--gold); border: 1.5px solid var(--gold);
+      padding: 2px 8px; border-radius: 20px; font-size: 0.75rem; font-weight: 900; white-space: nowrap;
     }
 
-    /* Cartas con imagen real */
+    /* Log */
+    .game-log {
+      width: 96%; max-width: 360px; max-height: 68px; overflow-y: auto;
+      background: rgba(10, 2, 6, 0.78); border: 1px solid #4a1228; border-radius: 10px;
+      padding: 6px 10px; font-size: 0.73rem; line-height: 1.35; color: #e0c8d2;
+    }
+    .log-entry { border-bottom: 1px solid rgba(255,255,255,0.06); padding: 2px 0; }
+    .log-entry:first-child { color: #fff; font-weight: 800; }
+
+    /* Cartas con imagen real y lupa de zoom */
     .img-card {
-      width: 108px; height: 152px; flex: 0 0 108px; border-radius: 11px; overflow: hidden;
+      width: 102px; height: 144px; flex: 0 0 102px; border-radius: 11px; overflow: hidden;
       position: relative; cursor: pointer; border: 3px solid #111; background: #1a1a1a;
       box-shadow: 0 6px 14px rgba(0,0,0,0.55); transition: transform 0.15s, border-color 0.15s, box-shadow 0.15s;
       display: flex; align-items: center; justify-content: center; text-align: center;
     }
-    .img-card.selected { transform: translateY(-18px) scale(1.06); border-color: #ffea00; box-shadow: 0 12px 24px rgba(255,234,0,0.55); z-index: 5; }
-    .img-card img { width: 100%; height: 100%; object-fit: cover; display: block; }
-    .img-card .fallback { display: none; padding: 8px; font-size: 0.78rem; font-weight: 900; }
+    .img-card.selected { transform: translateY(-16px) scale(1.06); border-color: #ffea00; box-shadow: 0 12px 24px rgba(255,234,0,0.55); z-index: 5; }
+    .img-card img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+    .img-card .fallback { display: none; padding: 8px; font-size: 0.78rem; font-weight: 900; z-index: 2; }
+    .zoom-btn {
+      position: absolute; top: 4px; right: 4px; z-index: 4;
+      width: 24px; height: 24px; border-radius: 50%; background: rgba(0,0,0,0.72);
+      color: #fff; font-size: 0.72rem; display: flex; align-items: center; justify-content: center;
+      border: 1px solid rgba(255,255,255,0.4);
+    }
 
-    .nope-timer-bar { width: 92%; max-width: 330px; background: #3b0808; border: 2px solid #ff5252; border-radius: 12px; padding: 8px 12px; text-align: center; display: none; }
-    .progress-outer { height: 8px; background: #140202; border-radius: 4px; overflow: hidden; margin-top: 6px; }
+    .nope-timer-bar { width: 92%; max-width: 330px; background: #3b0808; border: 2px solid #ff5252; border-radius: 12px; padding: 6px 10px; text-align: center; display: none; }
+    .progress-outer { height: 7px; background: #140202; border-radius: 4px; overflow: hidden; margin-top: 5px; }
     .progress-inner { height: 100%; width: 100%; background: #ff5252; transition: width 0.1s linear; }
-    .btn-nope { background: #d50000; width: 85%; max-width: 280px; padding: 12px; font-size: 1rem; border: 2px solid #fff; display: none; }
+    .btn-nope { background: #d50000; width: 85%; max-width: 280px; padding: 10px; font-size: 0.95rem; border: 2px solid #fff; display: none; }
 
     /* Mano */
-    .hand-container { background: rgba(18,4,10,0.94); border-top: 2px solid #591630; padding: 8px 10px 14px; }
-    .hand-header { display: flex; justify-content: space-between; font-size: 0.82rem; font-weight: 800; margin-bottom: 4px; }
-    .hand-cards { display: flex; gap: 10px; overflow-x: auto; padding: 20px 6px 8px; scrollbar-width: none; }
+    .hand-container { background: rgba(18,4,10,0.94); border-top: 2px solid #591630; padding: 6px 10px 12px; }
+    .hand-header { display: flex; justify-content: space-between; font-size: 0.8rem; font-weight: 800; margin-bottom: 2px; }
+    .hand-cards { display: flex; gap: 9px; overflow-x: auto; padding: 18px 6px 6px; scrollbar-width: none; }
     .hand-cards::-webkit-scrollbar { display: none; }
     .action-row { display: flex; gap: 10px; margin-top: 4px; }
     .btn-play { background: #00c853; color: #052912; }
@@ -175,13 +235,13 @@ app.get('/', (req, res) => {
     <div class="board-center">
       <div class="status-text" id="game-status">Cargando...</div>
       <div class="nope-timer-bar" id="nope-timer">
-        <div style="font-size:0.82rem; font-weight:800;" id="nope-msg"></div>
+        <div style="font-size:0.8rem; font-weight:800;" id="nope-msg"></div>
         <div class="progress-outer"><div class="progress-inner" id="nope-progress"></div></div>
       </div>
 
       <div class="deck-area">
         <div class="pile draw">
-          <img src="/cards/BACK.png" alt="Mazo" onerror="imgFallback(this, 'BACK')">
+          <img src="/cards/BACK" alt="Mazo" onerror="imgFallback(this)">
           <div class="deck-badge" id="deck-count">0 cartas</div>
         </div>
         <div class="pile discard" id="discard-card-view">
@@ -190,6 +250,10 @@ app.get('/', (req, res) => {
       </div>
 
       <button class="btn-nope" id="quick-nope-btn">🛑 ¡VA A SER QUE NO!</button>
+
+      <div class="game-log" id="game-log">
+        <div class="log-entry">📋 Historial de jugadas...</div>
+      </div>
     </div>
 
     <div class="hand-container">
@@ -211,23 +275,55 @@ app.get('/', (req, res) => {
 
   <script>
     const socket = io();
-    let myName = '', roomCode = '', selectedCards = [], myHand = [], isMyTurn = false, pendingNope = false;
+    let myName = '', roomCode = '', selectedCards = [], myHand = [], isMyTurn = false, wasMyTurn = false, pendingNope = false, amIHost = false;
 
-    // Si falla .png, intenta .jpg automáticamente; si también falla, muestra texto
-    window.imgFallback = (img, type) => {
-      if (!img.dataset.triedJpg) {
-        img.dataset.triedJpg = '1';
-        img.src = '/cards/' + type + '.jpg';
-      } else {
-        img.style.display = 'none';
-        const fb = img.parentElement.querySelector('.fallback');
-        if (fb) fb.style.display = 'block';
-      }
+    // Sonidos sintetizados con Web Audio API (sin archivos mp3)
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    let audioCtx = null;
+    function playSound(kind) {
+      try {
+        if (!audioCtx) audioCtx = new AudioCtx();
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.connect(gain); gain.connect(audioCtx.destination);
+        const now = audioCtx.currentTime;
+        if (kind === 'turn') {
+          osc.frequency.setValueAtTime(520, now); osc.frequency.exponentialRampToValueAtTime(780, now + 0.12);
+          gain.gain.setValueAtTime(0.12, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+          osc.start(now); osc.stop(now + 0.18);
+        } else if (kind === 'nope') {
+          osc.type = 'sawtooth'; osc.frequency.setValueAtTime(220, now); osc.frequency.linearRampToValueAtTime(140, now + 0.22);
+          gain.gain.setValueAtTime(0.15, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+          osc.start(now); osc.stop(now + 0.25);
+        } else if (kind === 'boom') {
+          osc.type = 'square'; osc.frequency.setValueAtTime(120, now); osc.frequency.exponentialRampToValueAtTime(35, now + 0.45);
+          gain.gain.setValueAtTime(0.22, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
+          osc.start(now); osc.stop(now + 0.48);
+        }
+      } catch (e) {}
+    }
+    function vibrate(pattern) { try { if (navigator.vibrate) navigator.vibrate(pattern); } catch (e) {} }
+
+    window.imgFallback = (img) => {
+      img.style.display = 'none';
+      const fb = img.parentElement.querySelector('.fallback');
+      if (fb) fb.style.display = 'block';
+    };
+
+    window.zoomCard = (e, type, name) => {
+      e.stopPropagation();
+      openModal(\`
+        <img src="/cards/\${type}" style="width:100%; max-width:250px; border-radius:14px; border:3px solid #fff;" onerror="this.style.display='none'">
+        <h3 style="margin:10px 0 4px;">\${name}</h3>
+        <button onclick="closeModal()">CERRAR</button>
+      \`);
     };
 
     function cardHTML(c, extraClass = '', clickAttr = '') {
       return \`<div class="img-card \${extraClass}" style="background:\${c.bg}; color:\${c.text};" \${clickAttr}>
-        <img src="/cards/\${c.type}.png" alt="\${c.name}" onerror="imgFallback(this, '\${c.type}')">
+        <div class="zoom-btn" onclick="zoomCard(event, '\${c.type}', '\${c.name}')">🔍</div>
+        <img src="/cards/\${c.type}" alt="\${c.name}" onerror="imgFallback(this)">
         <div class="fallback">\${c.name}</div>
       </div>\`;
     }
@@ -240,8 +336,9 @@ app.get('/', (req, res) => {
       setTimeout(() => el.remove(), 3500);
     }
 
+    // Reconexión automática si el celular suspendió la pestaña
     socket.on('connect', () => {
-      if (myName && roomCode && document.getElementById('lobby').style.display !== 'none') {
+      if (myName && roomCode) {
         socket.emit('joinRoom', { name: myName, roomCode });
       }
     });
@@ -264,10 +361,12 @@ app.get('/', (req, res) => {
         \`<div class="player-row"><span>👤 \${p.name}</span><span>\${p.isHost ? '👑 Host' : 'Listo'}</span></div>\`
       ).join('');
       const me = players.find(p => p.id === socket.id);
-      document.getElementById('btn-start').disabled = !(me && me.isHost && players.length >= 2);
+      amIHost = Boolean(me && me.isHost);
+      document.getElementById('btn-start').disabled = !(amIHost && players.length >= 2);
     });
 
     socket.on('gameStarted', () => {
+      closeModal();
       document.getElementById('lobby').style.display = 'none';
       document.getElementById('game-screen').style.display = 'flex';
       document.getElementById('game-room-title').innerText = 'SALA: ' + roomCode;
@@ -276,6 +375,7 @@ app.get('/', (req, res) => {
     socket.on('gameState', (state) => {
       const me = state.players.find(p => p.id === socket.id);
       if (!me) return;
+      amIHost = Boolean(me.isHost);
       myHand = me.hand;
       pendingNope = state.pendingNope;
       selectedCards = selectedCards.filter(id => myHand.some(c => c.id === id));
@@ -285,9 +385,16 @@ app.get('/', (req, res) => {
       const discardView = document.getElementById('discard-card-view');
       if (state.discardPile.length > 0) {
         const top = state.discardPile[state.discardPile.length - 1];
-        discardView.innerHTML = \`<img src="/cards/\${top.type}.png" alt="\${top.name}" onerror="imgFallback(this, '\${top.type}')"><div class="fallback" style="color:\${top.text}">\${top.name}</div>\`;
+        discardView.style.background = top.bg;
+        discardView.innerHTML = \`<img src="/cards/\${top.type}" alt="\${top.name}" onerror="imgFallback(this)"><div class="fallback" style="color:\${top.text};">\${top.name}</div>\`;
       } else {
+        discardView.style.background = 'rgba(0,0,0,0.3)';
         discardView.innerHTML = '<div style="font-size:0.75rem; color:rgba(255,255,255,0.45); font-weight:800;">DESCARTE</div>';
+      }
+
+      const logBox = document.getElementById('game-log');
+      if (state.logs && state.logs.length > 0) {
+        logBox.innerHTML = state.logs.map(l => \`<div class="log-entry">\${l}</div>\`).join('');
       }
 
       document.getElementById('opponents-bar').innerHTML = state.players.map((p, idx) => {
@@ -302,6 +409,9 @@ app.get('/', (req, res) => {
 
       const active = state.players[state.currentPlayerIndex];
       isMyTurn = active && active.id === socket.id && !me.isDead;
+      if (isMyTurn && !wasMyTurn) { playSound('turn'); vibrate(80); }
+      wasMyTurn = isMyTurn;
+
       document.getElementById('turn-indicator').innerText = isMyTurn ? '¡ES TU TURNO!' : 'Turno: ' + active.name;
       document.getElementById('game-status').innerText = me.isDead
         ? '💀 Explotaste. Mirando la partida...'
@@ -339,7 +449,8 @@ app.get('/', (req, res) => {
     };
 
     let timerInt = null;
-    socket.on('nopeTimer', ({ duration, actionText }) => {
+    socket.on('nopeTimer', ({ duration, actionText, isNope }) => {
+      if (isNope) { playSound('nope'); vibrate([60, 40, 60]); }
       const bar = document.getElementById('nope-timer'), inner = document.getElementById('nope-progress'), msg = document.getElementById('nope-msg');
       bar.style.display = 'block'; clearInterval(timerInt);
       const start = Date.now();
@@ -356,30 +467,40 @@ app.get('/', (req, res) => {
     function openModal(html) { document.getElementById('modal-action-content').innerHTML = html; document.getElementById('modal-action').style.display = 'flex'; }
     window.closeModal = () => { document.getElementById('modal-action').style.display = 'none'; };
 
+    // Desactivación con slider de posición exacta
     socket.on('explodingKittenAlert', ({ hasDefuse, deckSize }) => {
-      const img = \`<img src="/cards/EXPLODING_KITTEN.png" style="width:120px; border-radius:10px; margin-bottom:8px;" onerror="imgFallback(this,'EXPLODING_KITTEN')">\`;
+      playSound('boom'); vibrate([150, 80, 200]);
+      const img = \`<img src="/cards/EXPLODING_KITTEN" style="width:120px; border-radius:10px; margin-bottom:8px;" onerror="this.style.display='none'">\`;
       if (!hasDefuse) return openModal(\`\${img}<h2 style="color:#ff5252;">¡EXPLOTASTE!</h2><p style="margin:8px 0;">No tenías Desactivación.</p><button onclick="closeModal()">Aceptar</button>\`);
       openModal(\`
         \${img}
         <h2 style="color:#00e676;">¡USÁ DESACTIVACIÓN!</h2>
-        <p style="font-size:0.85rem; margin:8px 0;">Elegí dónde devolver el Exploding Kitten:</p>
-        <button style="background:#d50000;" onclick="sendDefuse(0)">😈 Arriba de todo (1ª carta)</button>
-        <button style="background:#ffab00; color:#111;" onclick="sendDefuse(1)">2ª carta del mazo</button>
-        <button style="background:#ffab00; color:#111;" onclick="sendDefuse(2)">3ª carta del mazo</button>
-        <button style="background:#00c853; color:#111;" onclick="sendDefuse(-1)">🎲 Posición aleatoria</button>
-        <button style="background:#455a64;" onclick="sendDefuse(\${deckSize})">⬇️ Al fondo del mazo</button>
+        <p style="font-size:0.85rem; margin:8px 0;">Elegí en qué posición del mazo esconderlo:</p>
+        <div style="font-size:1rem; font-weight:900; color:var(--gold); margin:6px 0;" id="defuse-pos-label">Posición 1 (Arriba de todo)</div>
+        <input type="range" id="defuse-slider" min="0" max="\${deckSize}" value="0" style="width:100%; accent-color:#ffca28;" oninput="updateDefuseLabel(this.value, \${deckSize})">
+        <button style="background:#00c853; color:#111; margin-top:10px;" onclick="sendDefuse(Number(document.getElementById('defuse-slider').value))">CONFIRMAR POSICIÓN</button>
+        <button style="background:#ffab00; color:#111;" onclick="sendDefuse(-1)">🎲 POSICIÓN ALEATORIA</button>
       \`);
+      window.updateDefuseLabel = (val, max) => {
+        const v = Number(val);
+        const txt = v === 0 ? 'Posición 1 (Arriba de todo 😈)' : (v === max ? \`Posición \${v + 1} (Al fondo del mazo)\` : \`Posición \${v + 1} desde arriba\`);
+        document.getElementById('defuse-pos-label').innerText = txt;
+      };
       window.sendDefuse = (pos) => { closeModal(); socket.emit('playDefuse', { roomCode, positionFromTop: pos }); };
     });
 
-    socket.on('chooseTarget', ({ title, action, players }) => {
+    socket.on('chooseTarget', ({ title, action, players, requireCards }) => {
       openModal(\`<h3>\${title}</h3><p style="font-size:0.8rem; margin:8px 0;">Elegí a un jugador:</p>\` +
-        players.map(p => \`<button onclick="pickTarget('\${action}', '\${p.id}')">👤 \${p.name} (\${p.handCount} cartas)</button>\`).join('')
+        players.map(p => {
+          const disabled = requireCards && p.handCount === 0;
+          return \`<button \${disabled ? 'disabled' : ''} onclick="pickTarget('\${action}', '\${p.id}')">👤 \${p.name} (\${p.handCount} cartas)</button>\`;
+        }).join('')
       );
       window.pickTarget = (act, targetId) => { closeModal(); socket.emit('targetSelected', { roomCode, action: act, targetId }); };
     });
 
     socket.on('chooseFavorCard', ({ fromPlayer }) => {
+      vibrate(100);
       openModal(\`<h3>🤝 Favor para \${fromPlayer}</h3><p style="font-size:0.8rem; margin:8px 0;">Elegí qué carta darle:</p>\` +
         myHand.map(c => \`<button style="background:\${c.bg}; color:\${c.text};" onclick="giveFavor('\${c.id}')">\${c.name}</button>\`).join('')
       );
@@ -392,7 +513,7 @@ app.get('/', (req, res) => {
         openModal(\`<h3>\${canRearrange ? '🔮 Alterar el Futuro' : '👁️ Ver el Futuro'}</h3>
           <p style="font-size:0.78rem; margin:6px 0;">1 = próxima carta a robar</p>\` +
           order.map((c, i) => \`<div class="future-row">
-            <img src="/cards/\${c.type}.png" onerror="imgFallback(this,'\${c.type}')">
+            <img src="/cards/\${c.type}" onerror="this.style.display='none'">
             <span style="flex:1; text-align:left; font-size:0.85rem; font-weight:800;">\${i+1}. \${c.name}</span>
             \${canRearrange ? \`<div class="order-btns">
               <button onclick="moveF(\${i},-1)" \${i===0?'disabled':''}>⬆️</button>
@@ -409,7 +530,7 @@ app.get('/', (req, res) => {
 
     socket.on('askForCardTarget', ({ players, cardTypes }) => {
       openModal(\`<h3>🎯 Combo de 3 Cartas</h3>
-        <select id="c3-p" style="width:100%; padding:10px; margin:8px 0; border-radius:8px;">\${players.map(p => \`<option value="\${p.id}">\${p.name}</option>\`).join('')}</select>
+        <select id="c3-p" style="width:100%; padding:10px; margin:8px 0; border-radius:8px;">\${players.map(p => \`<option value="\${p.id}">\${p.name} (\${p.handCount} cartas)</option>\`).join('')}</select>
         <select id="c3-c" style="width:100%; padding:10px; margin:8px 0; border-radius:8px;">\${cardTypes.map(t => \`<option value="\${t.type}">\${t.name}</option>\`).join('')}</select>
         <button style="background:#00c853; color:#111;" onclick="sendC3()">PEDIR CARTA</button>\`);
       window.sendC3 = () => { socket.emit('combo3Action', { roomCode, targetId: document.getElementById('c3-p').value, cardType: document.getElementById('c3-c').value }); closeModal(); };
@@ -422,8 +543,17 @@ app.get('/', (req, res) => {
       window.pickD = (idx) => { closeModal(); socket.emit('combo5Action', { roomCode, discardIndex: idx }); };
     });
 
+    // Revancha en la misma sala
     socket.on('gameOver', ({ winnerName }) => {
-      openModal(\`<div style="font-size:3.5rem;">👑🎉</div><h2 style="color:var(--gold);">¡GANÓ \${winnerName}!</h2><button style="margin-top:14px;" onclick="location.reload()">JUGAR DE NUEVO</button>\`);
+      playSound('turn'); vibrate([100, 50, 100, 50, 200]);
+      openModal(\`
+        <div style="font-size:3.5rem;">👑🎉</div>
+        <h2 style="color:var(--gold); margin-bottom:10px;">¡GANÓ \${winnerName}!</h2>
+        \${amIHost
+          ? \`<button style="background:#00c853; color:#052912;" onclick="socket.emit('playAgain', { roomCode })">🔄 JUGAR OTRA RONDA</button>\`
+          : \`<p style="font-size:0.85rem; color:#ccc; margin:10px 0;">Esperando que el Host inicie otra ronda...</p>\`}
+        <button style="background:#455a64; margin-top:8px;" onclick="location.reload()">SALIR DE LA SALA</button>
+      \`);
     });
   </script>
 </body>
@@ -434,33 +564,49 @@ app.get('/', (req, res) => {
 io.on('connection', (socket) => {
   socket.on('joinRoom', ({ name, roomCode }) => {
     const code = String(roomCode || '').trim().toUpperCase().replace(/\s+/g, '');
-    if (!code) return;
+    const cleanName = String(name || '').trim();
+    if (!code || !cleanName) return;
+
     socket.join(code);
     if (!rooms[code]) {
-      rooms[code] = { code, players: [], deck: [], discardPile: [], currentPlayerIndex: 0, turnsLeft: 1, started: false, pendingNope: null, explodingPlayer: null };
+      rooms[code] = { code, players: [], deck: [], discardPile: [], logs: [], currentPlayerIndex: 0, turnsLeft: 1, started: false, pendingNope: null, explodingPlayer: null, pendingFavor: null };
     }
     const room = rooms[code];
-    if (room.started) return socket.emit('notification', 'La partida ya comenzó.');
-    const existing = room.players.find(p => p.id === socket.id || p.name === name);
+    const existing = room.players.find(p => p.id === socket.id || p.name.toLowerCase() === cleanName.toLowerCase());
+
+    // Reconexión en medio de la partida
+    if (room.started) {
+      if (existing) {
+        const oldId = existing.id;
+        existing.id = socket.id;
+        if (room.explodingPlayer === oldId) room.explodingPlayer = socket.id;
+        if (room.pendingFavor && room.pendingFavor.toId === oldId) room.pendingFavor.toId = socket.id;
+        socket.emit('gameStarted');
+        sendGameState(room);
+        socket.emit('notification', '🔄 Reconectado a la partida.');
+      } else {
+        socket.emit('notification', 'La partida ya comenzó.');
+      }
+      return;
+    }
+
     if (existing) existing.id = socket.id;
-    else room.players.push({ id: socket.id, name, hand: [], isDead: false, isHost: room.players.length === 0 });
+    else room.players.push({ id: socket.id, name: cleanName, hand: [], isDead: false, isHost: room.players.length === 0 });
     io.to(code).emit('updateLobby', room.players);
   });
 
   socket.on('startGame', ({ roomCode }) => {
     const room = rooms[roomCode];
     if (!room || room.players.length < 2) return;
-    room.started = true;
-    room.deck = createDeck(room.players.length);
-    room.players.forEach(p => {
-      p.hand = [makeCard('DEFUSE')];
-      for (let i = 0; i < 7; i++) if (room.deck.length) p.hand.push(room.deck.pop());
-    });
-    const totalDefuses = room.players.length <= 3 ? 3 : (room.players.length <= 7 ? 7 : 10);
-    for (let i = 0; i < Math.max(0, totalDefuses - room.players.length); i++) room.deck.push(makeCard('DEFUSE'));
-    for (let i = 0; i < room.players.length - 1; i++) room.deck.push(makeCard('EXPLODING_KITTEN'));
-    room.deck.sort(() => Math.random() - 0.5);
-    room.currentPlayerIndex = 0; room.turnsLeft = 1;
+    setupNewRound(room);
+    io.to(roomCode).emit('gameStarted');
+    sendGameState(room);
+  });
+
+  socket.on('playAgain', ({ roomCode }) => {
+    const room = rooms[roomCode];
+    if (!room || room.players.length < 2) return;
+    setupNewRound(room);
     io.to(roomCode).emit('gameStarted');
     sendGameState(room);
   });
@@ -478,7 +624,9 @@ io.on('connection', (socket) => {
       room.discardPile.push(cards[0]);
       room.pendingNope.noped = !room.pendingNope.noped;
       clearTimeout(room.pendingNope.timer);
-      startNopeWindow(room, room.pendingNope.noped ? `🛑 NOPE de ${player.name}` : `✅ ¡PUES VA A SER QUE SÍ! de ${player.name}`);
+      const txt = room.pendingNope.noped ? `🛑 ${player.name} jugó ¡Va a ser que no!` : `✅ ${player.name} retrucó con ¡Pues va a ser que sí!`;
+      addLog(room, txt);
+      startNopeWindow(room, txt, true);
       sendGameState(room); return;
     }
 
@@ -491,20 +639,25 @@ io.on('connection', (socket) => {
     } else if (cards.length === 2) {
       const same = cards[0].type === cards[1].type;
       const wildCat = cards.every(c => c.isCat) && cards.some(c => c.type === 'WILD_CAT');
-      if (!same && !wildCat) return socket.emit('notification', 'Deben ser 2 iguales (o Gato + Salvaje).');
+      if (!same && !wildCat) return socket.emit('notification', 'Deben ser 2 iguales (o Gato + Gato Salvaje).');
       actionType = 'COMBO_2'; actionText = 'Combo de 2 iguales';
     } else if (cards.length === 3) {
-      if (!(cards[0].type === cards[1].type && cards[1].type === cards[2].type)) return socket.emit('notification', 'Las 3 cartas deben ser iguales.');
+      const allSame = cards[0].type === cards[1].type && cards[1].type === cards[2].type;
+      const nonWildTypes = new Set(cards.filter(c => c.type !== 'WILD_CAT').map(c => c.type));
+      const wildCat3 = cards.every(c => c.isCat) && nonWildTypes.size <= 1;
+      if (!allSame && !wildCat3) return socket.emit('notification', 'Deben ser 3 iguales (Gato Salvaje solo sirve como comodín de Gatos).');
       actionType = 'COMBO_3'; actionText = 'Combo de 3 iguales';
     } else if (cards.length === 5) {
       if (new Set(cards.map(c => c.type)).size !== 5) return socket.emit('notification', 'Las 5 cartas deben ser distintas.');
+      if (room.discardPile.length === 0) return socket.emit('notification', 'No hay cartas en el descarte para recuperar.');
       actionType = 'COMBO_5'; actionText = 'Combo de 5 distintas';
     } else return socket.emit('notification', 'Selección inválida.');
 
     player.hand = player.hand.filter(c => !cardIds.includes(c.id));
     cards.forEach(c => room.discardPile.push(c));
+    addLog(room, `🃏 ${player.name} jugó ${actionText}`);
     room.pendingNope = { noped: false, timer: null, resolve: () => executeAction(room, player, actionType) };
-    startNopeWindow(room, `${actionText} de ${player.name}`);
+    startNopeWindow(room, `${actionText} de ${player.name}`, false);
     sendGameState(room);
   });
 
@@ -525,6 +678,7 @@ io.on('connection', (socket) => {
     const insertIdx = positionFromTop === -1 ? Math.floor(Math.random() * (room.deck.length + 1)) : Math.max(0, room.deck.length - positionFromTop);
     room.deck.splice(insertIdx, 0, makeCard('EXPLODING_KITTEN'));
     room.explodingPlayer = null;
+    addLog(room, `🔋 ${player.name} desactivó un Exploding Kitten.`);
     io.to(roomCode).emit('notification', `🔋 ${player.name} desactivó el Exploding Kitten.`);
     advanceTurn(room);
   });
@@ -539,13 +693,14 @@ io.on('connection', (socket) => {
     if (action === 'TARGETED_ATTACK') {
       room.turnsLeft = room.turnsLeft > 1 ? room.turnsLeft + 2 : 2;
       room.currentPlayerIndex = targetIdx;
-      io.to(roomCode).emit('notification', `🎯 ${player.name} atacó a ${target.name} (${room.turnsLeft} turnos).`);
+      addLog(room, `🎯 ${player.name} le tiró Ataque Dirigido a ${target.name} (${room.turnsLeft} turnos).`);
     } else if (action === 'FAVOR' && target.hand.length) {
       room.pendingFavor = { toId: player.id };
+      addLog(room, `🤝 ${player.name} le pidió un Favor a ${target.name}.`);
       io.to(target.id).emit('chooseFavorCard', { fromPlayer: player.name });
     } else if (action === 'COMBO_2' && target.hand.length) {
       player.hand.push(target.hand.splice(Math.floor(Math.random() * target.hand.length), 1)[0]);
-      io.to(roomCode).emit('notification', `🐾 ${player.name} le robó una carta a ${target.name}.`);
+      addLog(room, `🐾 ${player.name} le robó una carta al azar a ${target.name}.`);
     }
     sendGameState(room);
   });
@@ -555,7 +710,10 @@ io.on('connection', (socket) => {
     if (!room?.pendingFavor) return;
     const giver = room.players.find(p => p.id === socket.id), receiver = room.players.find(p => p.id === room.pendingFavor.toId);
     const idx = giver?.hand.findIndex(c => c.id === cardId);
-    if (giver && receiver && idx > -1) receiver.hand.push(giver.hand.splice(idx, 1)[0]);
+    if (giver && receiver && idx > -1) {
+      receiver.hand.push(giver.hand.splice(idx, 1)[0]);
+      addLog(room, `🎁 ${giver.name} le entregó una carta a ${receiver.name}.`);
+    }
     room.pendingFavor = null; sendGameState(room);
   });
 
@@ -564,6 +722,8 @@ io.on('connection', (socket) => {
     if (!room || !order) return;
     room.deck.splice(room.deck.length - Math.min(3, room.deck.length));
     for (let i = order.length - 1; i >= 0; i--) room.deck.push(order[i]);
+    const p = room.players.find(pl => pl.id === socket.id);
+    if (p) addLog(room, `🔮 ${p.name} alteró el orden de las próximas 3 cartas.`);
     sendGameState(room);
   });
 
@@ -574,41 +734,76 @@ io.on('connection', (socket) => {
     if (reqP && tgt && idx > -1) {
       const card = tgt.hand.splice(idx, 1)[0];
       reqP.hand.push(card);
-      io.to(roomCode).emit('notification', `🎯 ${reqP.name} le robó ${card.name} a ${tgt.name}.`);
-    } else io.to(roomCode).emit('notification', `😅 ${tgt?.name} no tenía esa carta.`);
+      addLog(room, `🎯 ${reqP.name} le robó ${card.name} a ${tgt.name}.`);
+    } else {
+      addLog(room, `😅 ${reqP?.name} pidió una carta a ${tgt?.name} pero no la tenía.`);
+    }
     sendGameState(room);
   });
 
   socket.on('combo5Action', ({ roomCode, discardIndex }) => {
     const room = rooms[roomCode], player = room?.players.find(p => p.id === socket.id);
-    if (player && room.discardPile[discardIndex]) { player.hand.push(room.discardPile.splice(discardIndex, 1)[0]); sendGameState(room); }
+    if (player && room.discardPile[discardIndex]) {
+      const card = room.discardPile.splice(discardIndex, 1)[0];
+      player.hand.push(card);
+      addLog(room, `🔄 ${player.name} recuperó ${card.name} del descarte.`);
+      sendGameState(room);
+    }
   });
 });
 
-function startNopeWindow(room, actionText) {
+function startNopeWindow(room, actionText, isNope) {
   const duration = 4000;
-  io.to(room.code).emit('nopeTimer', { duration, actionText });
+  io.to(room.code).emit('nopeTimer', { duration, actionText, isNope });
   room.pendingNope.timer = setTimeout(() => {
     const pending = room.pendingNope; room.pendingNope = null;
     io.to(room.code).emit('nopeTimerEnd');
     if (pending && !pending.noped) pending.resolve();
-    else { io.to(room.code).emit('notification', '🛑 ¡Acción anulada por un Nope!'); sendGameState(room); }
+    else {
+      addLog(room, '🛑 ¡La acción quedó anulada!');
+      io.to(room.code).emit('notification', '🛑 ¡Acción anulada por un Nope!');
+      sendGameState(room);
+    }
   }, duration);
 }
 
 function executeAction(room, player, type) {
   const opps = room.players.filter(p => !p.isDead && p.id !== player.id).map(p => ({ id: p.id, name: p.name, handCount: p.hand.length }));
+  const oppsWithCards = opps.filter(p => p.handCount > 0);
+
   switch (type) {
     case 'SKIP': advanceTurn(room); break;
-    case 'ATTACK': room.turnsLeft = room.turnsLeft > 1 ? room.turnsLeft + 2 : 2; moveToNextAlive(room); sendGameState(room); break;
-    case 'TARGETED_ATTACK': io.to(player.id).emit('chooseTarget', { title: '🎯 Ataque Dirigido', action: 'TARGETED_ATTACK', players: opps }); break;
-    case 'SHUFFLE': room.deck.sort(() => Math.random() - 0.5); io.to(room.code).emit('notification', `🌪️ ${player.name} barajó el mazo.`); sendGameState(room); break;
-    case 'SEE_THE_FUTURE': case 'ALTER_THE_FUTURE': io.to(player.id).emit('viewFuture', { cards: room.deck.slice(-3).reverse(), canRearrange: type === 'ALTER_THE_FUTURE' }); sendGameState(room); break;
+    case 'ATTACK':
+      room.turnsLeft = room.turnsLeft > 1 ? room.turnsLeft + 2 : 2;
+      moveToNextAlive(room);
+      addLog(room, `⚡ ${room.players[room.currentPlayerIndex].name} ahora tiene ${room.turnsLeft} turnos.`);
+      sendGameState(room); break;
+    case 'TARGETED_ATTACK':
+      io.to(player.id).emit('chooseTarget', { title: '🎯 Ataque Dirigido', action: 'TARGETED_ATTACK', players: opps, requireCards: false }); break;
+    case 'SHUFFLE':
+      room.deck.sort(() => Math.random() - 0.5);
+      addLog(room, `🌪️ ${player.name} barajó el mazo.`);
+      sendGameState(room); break;
+    case 'SEE_THE_FUTURE': case 'ALTER_THE_FUTURE':
+      io.to(player.id).emit('viewFuture', { cards: room.deck.slice(-3).reverse(), canRearrange: type === 'ALTER_THE_FUTURE' });
+      sendGameState(room); break;
     case 'ROBO_EVASIVO': drawFromDeck(room, player, true); break;
-    case 'FAVOR': io.to(player.id).emit('chooseTarget', { title: '🤝 Pedir Favor', action: 'FAVOR', players: opps }); break;
-    case 'COMBO_2': io.to(player.id).emit('chooseTarget', { title: '🐾 Robar al azar', action: 'COMBO_2', players: opps }); break;
-    case 'COMBO_3': io.to(player.id).emit('askForCardTarget', { players: opps, cardTypes: Object.values(CARD_TYPES).filter(c => c.type !== 'EXPLODING_KITTEN') }); break;
-    case 'COMBO_5': if (room.discardPile.length) io.to(player.id).emit('chooseFromDiscard', { discardPile: room.discardPile }); else sendGameState(room); break;
+    case 'FAVOR':
+      if (!oppsWithCards.length) { io.to(player.id).emit('notification', 'Nadie tiene cartas para darte.'); sendGameState(room); }
+      else io.to(player.id).emit('chooseTarget', { title: '🤝 Pedir Favor', action: 'FAVOR', players: opps, requireCards: true }); break;
+    case 'COMBO_2':
+      if (!oppsWithCards.length) { io.to(player.id).emit('notification', 'Nadie tiene cartas para robar.'); sendGameState(room); }
+      else io.to(player.id).emit('chooseTarget', { title: '🐾 Robar al azar', action: 'COMBO_2', players: opps, requireCards: true }); break;
+    case 'COMBO_3':
+      if (!oppsWithCards.length) { io.to(player.id).emit('notification', 'Nadie tiene cartas para pedir.'); sendGameState(room); }
+      else io.to(player.id).emit('askForCardTarget', { players: oppsWithCards, cardTypes: Object.values(CARD_TYPES).filter(c => c.type !== 'EXPLODING_KITTEN') }); break;
+    case 'COMBO_5': {
+      // Excluir las 5 cartas que acaba de jugar del descarte seleccionable
+      const selectable = room.discardPile.slice(0, Math.max(0, room.discardPile.length - 5));
+      if (selectable.length) io.to(player.id).emit('chooseFromDiscard', { discardPile: selectable });
+      else { io.to(player.id).emit('notification', 'No había cartas previas en el descarte.'); sendGameState(room); }
+      break;
+    }
   }
 }
 
@@ -618,15 +813,21 @@ function drawFromDeck(room, player, fromBottom) {
   if (card.type === 'EXPLODING_KITTEN') {
     if (player.hand.some(c => c.type === 'DEFUSE')) {
       room.explodingPlayer = player.id;
+      addLog(room, `💣 ¡${player.name} robó un Exploding Kitten!`);
       io.to(player.id).emit('explodingKittenAlert', { hasDefuse: true, deckSize: room.deck.length });
     } else {
       player.isDead = true; room.discardPile.push(...player.hand, card); player.hand = [];
+      addLog(room, `💥 ¡${player.name} EXPLOTÓ y quedó eliminado!`);
       io.to(player.id).emit('explodingKittenAlert', { hasDefuse: false, deckSize: 0 });
       io.to(room.code).emit('notification', `💥 ¡${player.name} EXPLOTÓ!`);
       if (!checkWinner(room)) { room.turnsLeft = 1; moveToNextAlive(room); }
     }
     sendGameState(room);
-  } else { player.hand.push(card); advanceTurn(room); }
+  } else {
+    player.hand.push(card);
+    addLog(room, fromBottom ? `🐀 ${player.name} robó de abajo del mazo.` : `📥 ${player.name} robó una carta.`);
+    advanceTurn(room);
+  }
 }
 
 function advanceTurn(room) { room.turnsLeft--; if (room.turnsLeft <= 0) { room.turnsLeft = 1; moveToNextAlive(room); } sendGameState(room); }
@@ -636,8 +837,9 @@ function checkWinner(room) { const alive = room.players.filter(p => !p.isDead); 
 function sendGameState(room) {
   room.players.forEach(p => {
     io.to(p.id).emit('gameState', {
-      deckCount: room.deck.length, discardPile: room.discardPile, currentPlayerIndex: room.currentPlayerIndex, turnsLeft: room.turnsLeft, pendingNope: Boolean(room.pendingNope),
-      players: room.players.map(pl => ({ id: pl.id, name: pl.name, isDead: pl.isDead, handCount: pl.hand.length, hand: pl.id === p.id ? pl.hand : [] }))
+      deckCount: room.deck.length, discardPile: room.discardPile, logs: room.logs,
+      currentPlayerIndex: room.currentPlayerIndex, turnsLeft: room.turnsLeft, pendingNope: Boolean(room.pendingNope),
+      players: room.players.map(pl => ({ id: pl.id, name: pl.name, isHost: pl.isHost, isDead: pl.isDead, handCount: pl.hand.length, hand: pl.id === p.id ? pl.hand : [] }))
     });
   });
 }
